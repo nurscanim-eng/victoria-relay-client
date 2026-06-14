@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Victoria Relay Client</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #0d0d0d; color: #e0e0e0; font-family: 'Courier New', monospace; display: flex; flex-direction: column; height: 100vh; }
+    header { background: #1a0a2e; padding: 12px 20px; border-bottom: 1px solid #6a0dad; display: flex; align-items: center; gap: 12px; }
+    header h1 { font-size: 1.1rem; color: #d4a0ff; letter-spacing: 2px; text-transform: uppercase; }
+    #status { font-size: 0.75rem; padding: 3px 10px; border-radius: 12px; background: #333; color: #aaa; }
+    #status.connected { background: #0d3320; color: #4eff91; }
+    #status.error { background: #3a0a0a; color: #ff6b6b; }
+    #log { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+    .msg { padding: 8px 12px; border-radius: 6px; font-size: 0.85rem; line-height: 1.5; max-width: 80%; word-break: break-word; }
+    .msg.system { background: #1a1a2e; color: #8888cc; font-style: italic; align-self: center; max-width: 100%; text-align: center; }
+    .msg.incoming { background: #1a0a2e; color: #d4a0ff; align-self: flex-start; border-left: 3px solid #6a0dad; }
+    .msg.outgoing { background: #0a1a0a; color: #a0ffa0; align-self: flex-end; border-right: 3px solid #0d6a0d; }
+    footer { padding: 12px 16px; background: #111; border-top: 1px solid #333; display: flex; gap: 8px; }
+    #input { flex: 1; background: #1a1a1a; border: 1px solid #444; color: #e0e0e0; padding: 10px 14px; border-radius: 6px; font-family: inherit; font-size: 0.9rem; resize: none; }
+    #input:focus { outline: none; border-color: #6a0dad; }
+    #send { background: #6a0dad; color: white; border: none; padding: 10px 20px; border-radius: 6px; cursor: pointer; font-size: 0.9rem; transition: background 0.2s; }
+    #send:hover { background: #8a2dcd; }
+    #relay-url { width: 100%; background: #1a1a1a; border: 1px solid #444; color: #aaa; padding: 6px 10px; border-radius: 4px; font-family: inherit; font-size: 0.8rem; margin-bottom: 4px; }
+    #config { padding: 8px 16px; background: #0d0d0d; border-bottom: 1px solid #222; display: flex; gap: 8px; align-items: center; }
+    #config label { font-size: 0.75rem; color: #666; white-space: nowrap; }
+    #connect-btn { background: #1a0a2e; color: #d4a0ff; border: 1px solid #6a0dad; padding: 5px 14px; border-radius: 4px; cursor: pointer; font-size: 0.8rem; }
+    #connect-btn:hover { background: #2a1a3e; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Victoria Relay</h1>
+    <span id="status">Disconnected</span>
+  </header>
+  <div id="config">
+    <label>Relay URL:</label>
+    <input id="relay-url" type="text" value="wss://victoria-relay.onrender.com" placeholder="wss://your-relay-server.com" />
+    <button id="connect-btn" onclick="toggleConnect()">Connect</button>
+  </div>
+  <div id="log"></div>
+  <footer>
+    <textarea id="input" rows="2" placeholder="Send a message through the relay..." onkeydown="handleKey(event)"></textarea>
+    <button id="send" onclick="sendMessage()">Send</button>
+  </footer>
+
+  <script>
+    let ws = null;
+    let connected = false;
+
+    function log(text, type = 'system') {
+      const log = document.getElementById('log');
+      const div = document.createElement('div');
+      div.className = 'msg ' + type;
+      div.textContent = text;
+      log.appendChild(div);
+      log.scrollTop = log.scrollHeight;
+    }
+
+    function setStatus(text, cls) {
+      const el = document.getElementById('status');
+      el.textContent = text;
+      el.className = cls || '';
+    }
+
+    function toggleConnect() {
+      if (connected) {
+        ws && ws.close();
+        return;
+      }
+      const url = document.getElementById('relay-url').value.trim();
+      if (!url) return;
+      connect(url);
+    }
+
+    function connect(url) {
+      log('Connecting to ' + url + '...', 'system');
+      ws = new WebSocket(url);
+
+      ws.onopen = () => {
+        connected = true;
+        setStatus('Connected', 'connected');
+        document.getElementById('connect-btn').textContent = 'Disconnect';
+        log('Relay connection established.', 'system');
+      };
+
+      ws.onmessage = (e) => {
+        try {
+          const data = JSON.parse(e.data);
+          if (data.type === 'system') {
+            log('[SYSTEM] ' + data.message, 'system');
+          } else {
+            log((data.from ? '[' + data.from + '] ' : '') + (data.message || e.data), 'incoming');
+          }
+        } catch {
+          log(e.data, 'incoming');
+        }
+      };
+
+      ws.onclose = () => {
+        connected = false;
+        setStatus('Disconnected', 'error');
+        document.getElementById('connect-btn').textContent = 'Connect';
+        log('Connection closed.', 'system');
+      };
+
+      ws.onerror = () => {
+        setStatus('Error', 'error');
+        log('Connection error.', 'system');
+      };
+    }
+
+    function sendMessage() {
+      const input = document.getElementById('input');
+      const text = input.value.trim();
+      if (!text || !ws || ws.readyState !== WebSocket.OPEN) return;
+      const payload = JSON.stringify({ type: 'message', from: 'user', message: text });
+      ws.send(payload);
+      log(text, 'outgoing');
+      input.value = '';
+    }
+
+    function handleKey(e) {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        sendMessage();
+      }
+    }
+
+    // Auto-connect on load
+    window.addEventListener('load', () => {
+      const url = document.getElementById('relay-url').value;
+      if (url) connect(url);
+    });
+  </script>
+</body>
+</html>
